@@ -1518,6 +1518,16 @@ body:has(.fr) #toasts{bottom:calc(150px + env(safe-area-inset-bottom))}
 .spin-tools .tlink{cursor:pointer;font-size:12px}
 .spin-tools label:focus-within{outline:2px solid var(--brown)}
 .spin-sheet .hint:empty{display:none}
+.spin-sheet .spin-stage{max-height:calc(96dvh - 262px);min-height:160px;cursor:default}
+.spin-stage.is-film{cursor:grab}
+.spin-stage.is-film:active{cursor:grabbing}
+.spin-controls input{display:block;width:100%;height:35px;accent-color:var(--brown);margin:0}
+.spin-sheet .spin-tools{margin:0;gap:6px 14px;font-size:13px;align-items:center}
+.spin-tools button,.spin-tools label,.spin-controls summary{display:inline-flex;align-items:center;min-height:40px;cursor:pointer}
+.spin-controls select{font:inherit;background:transparent;border:0;color:inherit;margin-left:5px}
+.spin-controls summary{display:list-item;font-size:12px;line-height:40px;text-align:center;color:var(--mute)}
+.spin-times,.spin-sheet .hint{font-size:12px;text-align:center;margin:0;line-height:1.45}
+.spin-sheet .spin-strip{margin-bottom:8px}
 </style>
 </head>
 <body>
@@ -1827,6 +1837,7 @@ const DB = (() => {
   });
   return {
     open, get ok(){ return ok },
+    spinKeys: () => ok ? tx('kv','readonly',st=>st.getAllKeys(IDBKeyRange.bound('spin:', 'spin;'))) : Promise.resolve([...mem.kv.keys()].filter(k=>String(k).startsWith('spin:'))),
     all: s => ok ? tx(s, 'readonly', st => st.getAll()) : Promise.resolve([...mem[s].values()]),
     get: (s, k) => ok ? tx(s, 'readonly', st => st.get(k)) : Promise.resolve(mem[s].get(k)),
     put: (s, v, k) => ok ? tx(s, 'readwrite', st => k === undefined ? st.put(v) : st.put(v, k)) : Promise.resolve(void mem[s].set(k ?? v.id, v)),
@@ -3148,7 +3159,7 @@ function pFitting(){
           ${S.fit.layers.map(layerHTML).join('')}
           <div class="selbox" id="selbox" hidden><i class="hd size" data-h="size" title="드래그해 크기 조절"></i><i class="hd rot" data-h="rot" title="드래그해 회전"></i></div>
         </div>
-        <p class="fit-note">레이어 합성 미리보기 · AI가 실제로 입힌 이미지가 아니에요${S.model ? '' : ' · 전신 사진이 없어 마네킹으로 보여요'}${hidden ? ` · 사진이 없는 옷 ${hidden}벌은 표시되지 않아요` : ''}</p>
+        <button class="btn line sm" data-act="model-spin">기본 모델 360°</button> <a href="#/mycodi" class="tlink">AI 피팅으로 이동</a><p class="fit-note">레이어 합성 미리보기 · AI가 실제로 입힌 이미지가 아니에요${S.model ? '' : ' · 전신 사진이 없어 마네킹으로 보여요'}${hidden ? ` · 사진이 없는 옷 ${hidden}벌은 표시되지 않아요` : ''}</p>
         <div id="fit-adjust">${adjustHTML()}</div>
       </div>
       <div class="panel" id="fit-panel">${fitPanel()}</div>
@@ -3528,124 +3539,83 @@ async function run360(){
     frames.sort((a, b) => a.deg - b.deg);
     save('kv', {key, frames, at:Date.now()}, 'codiTurn');
     openTurn(frames);
-  } catch(e){ if (token === T.token) T.err = '360° 사진을 만들지 못했어요: ' + (e.message || e) }
+  } catch(e){ if (token === T.token) T.err = '각도별 사진을 만들지 못했어요: ' + (e.message || e) }
   finally { if (token === T.token){ T.busy = false; T.step = ''; paintCodi() } }
 }
-function openModelSpin(){
-  const views=['왼쪽 사선','왼쪽 측면','뒷면','오른쪽 측면','오른쪽 사선'].map((name,i)=>({name,url:'model_views/'+i+'.jpg'}));
-  if(S.model) views.unshift({name:'등록한 정면',url:modelURL()});
-  const modal=openModal(`<div class="sheet spin-sheet" tabindex="-1" aria-labelledby="spin-title">
-    <div class="spin-top"><h2 id="spin-title">모델 360°</h2><button class="x" data-act="close" aria-label="닫기">×</button></div>
-    <div class="spin-stage">
-      ${views.map(v=>`<img src="${v.url}" alt="${v.name}" draggable="false">`).join('')}
-      <video muted playsinline preload="auto" loop hidden></video>
-      <output></output><button class="spin-play"></button>
+// 각도별 참고 사진과 연속 촬영 영상을 구분한다.
+async function openModelSpin(){
+  const fit = S.page === 'mycodi' && codiShown();
+  const source = fit ? S.tryon.result : S.model?.blob;
+  const refs = fit ? [] : ['왼쪽 사선','왼쪽 측면','뒷면','오른쪽 측면','오른쪽 사선'].map((name,i)=>({name,url:'model_views/'+i+'.jpg'}));
+  if(source) refs.unshift({name:fit?'피팅 결과':'정면',url:fit?resultURL():modelURL()});
+  const m=openModal(`<div class="sheet spin-sheet" tabindex="-1" aria-labelledby="spin-title">
+    <div class="spin-top"><h2 id="spin-title">${fit?'피팅':'모델'} 360°</h2><button class="x" data-act="close" aria-label="닫기">×</button></div>
+    <div class="spin-stage"><img draggable="false" src="${refs[0].url}" alt="${refs[0].name}">
+      <video muted playsinline preload="auto" loop hidden></video><output>${refs[0].name}</output>
+      <button class="spin-play" hidden aria-label="자동 회전">▶</button></div>
+    <div class="spin-controls" hidden>
+      <input type="range" min="0" max="359" step="1" value="0" aria-label="회전 각도">
+      <div class="spin-tools"><button data-front>정면</button><label>한 바퀴 <select aria-label="한 바퀴 시간"><option value="8">8초</option><option value="9" selected>9초</option><option value="10">10초</option></select></label>
+      <button data-preview>사진 보기</button></div>
+      <details><summary>회전 구간 설정</summary><div class="spin-tools"><button data-start>현재 위치부터</button><button data-end>여기까지</button><button data-reset>전체 구간</button></div><p class="spin-times"></p></details>
     </div>
-    <div class="spin-strip">${views.map((v,i)=>`<button aria-label="${v.name}" data-view="${i}"><img alt="" draggable="false" src="${v.url}"></button>`).join('')}</div>
-    <div class="spin-tools"><button class="tlink" hidden>영상 보기</button>
-    <label class="tlink">＋ 회전 영상 불러오기<input class="sr" type="file" accept="video/mp4,video/webm"></label>
-    <button class="tlink" hidden>영상 삭제</button></div>
-    <p class="hint" role="status"></p></div>`,'center','model-spin');
-  const stage=modal.querySelector('.spin-stage'), video=stage.querySelector('video');
-  const photos=[...stage.querySelectorAll('img')], picks=[...modal.querySelectorAll('[data-view]')];
-  const [movie,del]=modal.querySelectorAll('.spin-tools button'), input=modal.querySelector('input');
-  const play=stage.querySelector('button'), out=stage.querySelector('output'), msg=modal.querySelector('.hint');
-  const key='modelSpinVideo';
-  let pos=0, timer=0, drag=null, url='', touched=false;
-  function state(on){
-    play.textContent=on?'Ⅱ':'▶';
-    play.setAttribute('aria-label',on?'일시 정지':'자동 재생');
-    play.setAttribute('aria-pressed',String(on));
-  }
-  function stop(){ clearInterval(timer); timer=0; video.pause(); state(false) }
-  function show(i){
-    video.hidden=true;
-    pos=(i+views.length)%views.length;
-    photos.forEach((img,k)=>{img.hidden=k!==pos; picks[k].setAttribute('aria-pressed',String(k===pos))});
-    out.textContent=views[pos].name+'  ·  '+(pos+1)+' / '+views.length;
-  }
-  function start(){
-    if(!video.hidden){video.play().catch(()=>state(false));return}
-    if(timer) return;
-    timer=setInterval(()=>{if(!document.hidden) show(pos+1)},5000/views.length);
-    state(true);
-  }
-  function select(i){ touched=true; stop(); show(i) }
-  picks.forEach((btn,i)=>btn.onclick=()=>select(i));
-  play.onclick=()=>{ touched=true; if(timer || !video.paused) stop(); else start() };
-  modal.onkeydown=e=>{
-    if(!['ArrowLeft','ArrowRight'].includes(e.key)) return;
-    e.preventDefault(); select(pos+(e.key==='ArrowRight'?1:-1));
-  };
-  stage.onpointerdown=e=>{
-    if(!e.isPrimary || e.button!==0 || e.target===play) return;
-    touched=true; stop(); stage.setPointerCapture(e.pointerId);
-    drag={id:e.pointerId,x:e.clientX,time:video.currentTime};
-  };
-  stage.onpointermove=e=>{
-    if(drag?.id!==e.pointerId) return;
-    const dx=(drag.x-e.clientX)/stage.clientWidth;
-    if(!video.hidden && Number.isFinite(video.duration) && video.duration>0){
-      const d=video.duration; video.currentTime=((drag.time+dx*d)%d+d)%d;
-    } else if(video.hidden){
-      const n=Math.trunc(dx*views.length);
-      if(n){show(pos+n); drag.x-=n*stage.clientWidth/views.length}
-    }
-  };
-  stage.onlostpointercapture=()=>{drag=null};
-  function unload(){
-    stop();video.removeAttribute('src');video.load();
-    if(url) URL.revokeObjectURL(url);
-    url='';movie.hidden=del.hidden=true;
-  }
-  function film(){
-    stop(); photos.forEach(img=>img.hidden=true);
-    picks.forEach(btn=>btn.setAttribute('aria-pressed','false'));
-    video.hidden=false;out.textContent='360°  ·  영상';
-    if(motionOK()) start();
-  }
-  movie.onclick=film;
-  video.onplay=()=>state(true);
-  video.onpause=()=>{if(!timer) state(false)};
-  video.onerror=()=>{if(!url) return;unload();show(pos);msg.textContent='재생할 수 없는 영상입니다. MP4 또는 WebM을 선택해 주세요.'};
-  function attach(blob,saveNew){
-    unload();url=URL.createObjectURL(blob);video.muted=true;
-    video.onloadeddata=async()=>{
-      if(!url || !modal.isConnected) return;
-      movie.hidden=del.hidden=false;msg.textContent='';film();
-      if(saveNew) await save('kv',blob,key);
-    };
-    video.src=url;
-  }
-  input.onchange=()=>{
-    const f=input.files[0];input.value='';if(!f) return;
-    touched=true;attach(f,true);
-  };
-  del.onclick=async()=>{if(await remove('kv',key)){unload();show(0)}};
-  modal._onClose=()=>{video.onloadeddata=null;unload()};
-  show(0);state(false);
-  Promise.all(photos.map(img=>img.decode())).then(async()=>{
-    const saved=await DB.get('kv',key).catch(()=>null);
-    if(!modal.isConnected || touched) return;
-    if(saved instanceof Blob) attach(saved,false);
-    else if(motionOK()) start();
-  }).catch(()=>{msg.textContent='일부 방향의 모델 사진을 불러올 수 없어요.'});
-}
-async function openTurn(frames){
-  const urls = frames.map(f => URL.createObjectURL(f.blob));
-  const m = openModal(`<div class="sheet turn" tabindex="-1" aria-labelledby="turn-t"><div class="sheet-head"><div><p class="kicker">정면 · 좌우 45° / 90°</p><h2 id="turn-t">좌우 보기</h2></div><button type="button" class="x" data-act="close" aria-label="닫기">×</button></div>
-    <div class="turn-view" id="turn-view"></div>
-    <label class="turn-ctl"><span>각도 <output id="turn-deg">0°</output></span><input type="range" min="${frames[0].deg}" max="${frames.at(-1).deg}" step="1" value="0" id="turn-range" aria-label="보는 각도"></label>
-    <p class="hint">사진을 좌우로 끌거나 아래 막대를 움직여 돌려 보세요. 가만히 두면 천천히 돌아가요.</p></div>`, 'center', 'turn');
-  let view = null;
-  m._onClose = () => { view?.dispose(); urls.forEach(u => URL.revokeObjectURL(u)) };
+    <div class="spin-strip" ${fit?'hidden':''}>${refs.map(v=>`<button aria-label="${v.name}"><img alt="" draggable="false" src="${v.url}"></button>`).join('')}</div>
+    <div class="spin-tools"><button class="btn sm" data-generate hidden>AI 회전 생성</button><button data-film hidden>영상 보기</button>
+    <label class="tlink">＋ ${fit?'이 코디':'모델'} 회전 영상<input class="sr" type="file" accept="video/mp4,video/webm,video/quicktime"></label>
+    <button data-delete hidden>영상 삭제</button></div>
+    <p class="hint" role="status">${source?'':'전신 사진을 등록하면 AI 회전을 만들 수 있어요.'}</p></div>`,'center','model-spin');
   try {
-    const {mount} = await import('./turntable.js');
-    const out = m.querySelector('#turn-deg'), range = m.querySelector('#turn-range');
-    view = await mount(m.querySelector('#turn-view'), frames.map((f, i) => ({deg:f.deg, url:urls[i]})), d => { out.textContent = `${d}°`; if (document.activeElement !== range) range.value = d });
-    if (!m.isConnected) return view.dispose();
-    range.addEventListener('input', () => view.set(range.value));
-  } catch(e){ console.error(e); m.querySelector('#turn-view').innerHTML = `<p class="hint">3D 화면을 열지 못했어요: ${esc(e.message || String(e))}</p>` }
+    const {mount}=await import('./turntable.js');
+    const hash=source ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await source.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('') : 'base';
+    const key='spin:'+ (fit?'fit:':'model:') + hash;
+    const saved=await DB.get('kv',key) || (!fit && await DB.get('kv','modelSpinVideo'));
+    const originalModel=S.model?.at;
+    const pendingFit=!fit && S.page==='mycodi' && chatItems().length>0;
+    if(pendingFit) m.querySelector('.hint').textContent='선택한 옷으로 회전하려면 먼저 피팅하기를 눌러 주세요.';
+    const generate=source && !pendingFit ? async()=>{
+      if(!await confirmBox('AI 회전 영상을 만들까요?',`${fit?'현재 피팅 결과':'전신 사진'} 한 장을 Hugging Face 공개 LTX‑2.3 서버로 보내요. 사진·영상이 외부 서버에 임시 저장될 수 있어요. 무료 한도만 사용하며 인물과 옷이 달라질 수 있어요.`,'보내고 생성')) return;
+      const url=URL.createObjectURL(source);
+      try{
+        const im=await loadImg(url), cv=Object.assign(document.createElement('canvas'),{width:1024,height:1536});
+        const ctx=cv.getContext('2d'), scale=Math.min(cv.width/im.width,cv.height/im.height);
+        ctx.drawImage(im,0,0,1,1,0,0,1,1);
+        const [r,g,b]=ctx.getImageData(0,0,1,1).data;
+        ctx.fillStyle=`rgb(${r},${g},${b})`;ctx.fillRect(0,0,cv.width,cv.height);
+        const w=im.width*scale,h=im.height*scale;
+        ctx.drawImage(im,(cv.width-w)/2,(cv.height-h)/2,w,h);
+        const body=await new Promise(ok=>cv.toBlob(ok,'image/jpeg',.95));
+        if(!body) throw Error('사진을 변환하지 못했어요.');
+        const res=await fetch('/api/spin-video',{method:'POST',headers:{'Content-Type':'image/jpeg','X-Spin':'ltx-consent'},body});
+        if(!res.ok) throw Error((await res.json().catch(()=>({}))).error || '로컬 서버를 다시 시작해 주세요.');
+        const movie=await res.blob();
+        if(!movie.size || movie.type!=='video/mp4') throw Error('서버에서 영상 파일을 받지 못했어요.');
+        if(originalModel!==S.model?.at) throw Error('전신 사진이 변경되어 저장하지 않았어요.');
+        if(!await save('kv',{blob:movie,ai:true,seconds:8},key)) throw Error('브라우저 저장 공간을 확인해 주세요.');
+        if(!m.isConnected) toast('회전 영상이 저장됐어요.');
+        return movie;
+      } finally { URL.revokeObjectURL(url) }
+    } : null;
+    if(!m.isConnected) return;
+    m._onClose=mount(m,refs,saved,motionOK,generate,async rec=>{
+      if(!m.isConnected) return false;
+      const ok=rec ? await save('kv',rec,key) : await remove('kv',key);
+      if(ok && !fit && saved instanceof Blob) await remove('kv','modelSpinVideo');
+      return ok;
+    });
+  } catch(e){m.querySelector('.hint').textContent='영상 뷰어를 열지 못했어요. 서버를 다시 시작해 주세요.'}
+}
+function openTurn(frames){
+  const urls=frames.map(f=>URL.createObjectURL(f.blob));
+  const m=openModal(`<div class="sheet spin-sheet" tabindex="-1"><div class="spin-top"><h2>각도별 AI 사진</h2><button class="x" data-act="close" aria-label="닫기">×</button></div>
+    <div class="spin-stage"><img alt="선택한 각도"></div>
+    <div class="spin-strip">${frames.map((f,i)=>`<button aria-label="${f.deg}도"><img alt="" src="${urls[i]}"></button>`).join('')}</div></div>`,'center','turn');
+  const buttons=[...m.querySelectorAll('.spin-strip button')];
+  buttons.forEach((btn,i)=>btn.onclick=()=>{
+    m.querySelector('.spin-stage img').src=urls[i];
+    buttons.forEach(b=>b.setAttribute('aria-pressed',String(b===btn)));
+  });
+  buttons[frames.findIndex(f=>f.deg===0)]?.click();
+  m._onClose=()=>urls.forEach(u=>URL.revokeObjectURL(u));
 }
 function setSlots(next){
   S.codi.hist.push({...S.codi.slots}); if (S.codi.hist.length > 20) S.codi.hist.shift();
@@ -3719,9 +3689,9 @@ function pMyCodi(){
     </header>
     <div class="fr-main">
       <section class="fr-stage" aria-label="피팅 미리보기">${codiStage()}
-        <button class="btn sm" data-act="model-spin" style="position:absolute;top:12px;right:16px;z-index:2">모델 360°</button>
+        <button class="btn sm" data-act="model-spin" style="position:absolute;top:12px;right:16px;z-index:2">${shown?'피팅':'모델'} 360°</button>
         ${has ? `<div class="fr-on" aria-label="선택한 옷">${on.map(([k, it]) => `<button data-act="codi-remove" data-k="${esc(k)}" aria-label="${esc(it.name)} 벗기" title="${esc(it.name)}">${hasPhoto(it) ? `<img src="${imgOf(it)}" alt="">` : ''}</button>`).join('')}</div>` : ''}</section>
-      <div class="fr-bar">${fitCTA(has)}${shown && S.tryon.kind !== '3d' ? `<button class="btn line" data-act="codi-360" ${S.tryon.busy ? 'disabled' : ''} title="AI로 옆모습 4장을 만들어 좌우로 돌려 봐요">좌우 보기</button>` : ''}<button class="btn line" style="grid-column:${shown ? '1/-1' : 'auto'}" data-act="codi-save" ${has ? '' : 'disabled'}>코디 저장</button></div>
+      <div class="fr-bar">${fitCTA(has)}${shown && S.tryon.kind !== '3d' ? `<button class="btn line" data-act="codi-360" ${S.tryon.busy ? 'disabled' : ''} title="AI로 옆모습 4장을 만들어 좌우로 돌려 봐요">각도별 사진</button>` : ''}<button class="btn line" style="grid-column:${shown ? '1/-1' : 'auto'}" data-act="codi-save" ${has ? '' : 'disabled'}>코디 저장</button></div>
     </div>
     <section class="fr-side" aria-label="${c.sheet ? '코디 관리' : '옷장'}">${c.sheet ? codiSheet() : `
       <nav class="fr-cats" aria-label="카테고리">${FIT_CATS.map(([k, l]) => `<button class="${c.cat === k ? 'on' : ''}" data-act="codi-cat" data-k="${k}" aria-pressed="${c.cat === k}">${l}</button>`).join('')}</nav>
@@ -4421,7 +4391,7 @@ const ACT = {
     if (!await confirmBox('추천 기록을 모두 지울까요?', '저장한 코디는 그대로 남아요.', '모두 지우기')) return;
     try { await DB.clear('history'); S.history = []; toast('추천 기록을 지웠어요'); render() } catch(e){ toast(storeErr(e), 'err') }
   },
-  'model-del': async () => { if (!await confirmBox('모델 사진을 삭제할까요?', S.avatar || S.face ? '피팅룸은 기본 마네킹으로 바뀌고, 얼굴 사진·아바타·피팅 결과도 이 브라우저에서 지워져요. WEARFITS 서버의 아바타는 약 30일 뒤 만료돼요.' : '피팅룸은 기본 마네킹으로 바뀌어요.', '삭제')) return; if (!await remove('kv', 'model')) return; S.model = null; await remove('kv','modelSpinVideo'); resetModelURL(); await wfWipe(); toast('모델 사진을 삭제했어요'); render() },
+  'model-del': async () => { if (!await confirmBox('모델 사진을 삭제할까요?', S.avatar || S.face ? '피팅룸은 기본 마네킹으로 바뀌고, 얼굴 사진·아바타·피팅 결과도 이 브라우저에서 지워져요. WEARFITS 서버의 아바타는 약 30일 뒤 만료돼요.' : '피팅룸은 기본 마네킹으로 바뀌어요.', '삭제')) return; if (!await remove('kv', 'model')) return; S.model = null; await remove('kv','modelSpinVideo'); for(const k of await DB.spinKeys()) await remove('kv',k); resetModelURL(); await wfWipe(); toast('모델 사진을 삭제했어요'); render() },
   'fit-load': () => { const s = lookSources()[+$('#fit-src')?.value]; if (!s) return; fitLoad(s.look, s.label, s.layout); toast('코디를 불러왔어요'); render() },
   'fit-pcat': el => { S.fit.pcat = el.dataset.k; refreshPanel() },
   'fit-add': el => fitToggle(el.dataset.id),

@@ -248,6 +248,9 @@ class Handler(SimpleHTTPRequestHandler):
         self.do_GET()
 
     def do_POST(self):
+        if self.path == '/api/spin-video':
+            import spin_video
+            return spin_video.handle(self)
         if self.path == '/api/codex-fit':
             import codex_fit
             return codex_fit.handle(self, MAX_BODY)

@@ -1,59 +1,140 @@
-// 360° 돌려보기: AI로 만든 여러 각도의 피팅 사진을 Three.js(WebGL) 위에 놓고, 좌우로 끌면 각도 사이를 부드럽게 이어 보여줘요.
-// 브라우저 안에서만 돌아요. 사진 사이의 각도는 두 사진을 겹쳐 보여주는 것이라, 실제 3D 모델은 아니에요.
-import * as THREE from './vendor/three.module.min.js';
-
-// frames: [{deg, url}] (deg 오름차순). el 안에 그려요. 돌려받은 객체로 각도를 바꾸거나 정리해요.
-export async function mount(el, frames, onAngle){
-  const loader = new THREE.TextureLoader();
-  const tex = await Promise.all(frames.map(f => loader.loadAsync(f.url)));
-  tex.forEach(t => { t.colorSpace = THREE.SRGBColorSpace });
-  const degs = frames.map(f => f.deg), lo = degs[0], hi = degs.at(-1);
-  const asp = tex[0].image.width / tex[0].image.height;
-
-  const r = new THREE.WebGLRenderer({antialias:true, alpha:true});
-  r.setPixelRatio(Math.min(2, devicePixelRatio || 1));
-  r.domElement.style.touchAction = 'pan-y'; // 세로 스크롤은 페이지로, 가로 끌기는 회전으로
-  el.appendChild(r.domElement);
-  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
-  cam.position.z = 4.2; // 세로 2짜리 판이 화면 높이에 맞아요(tan15° × 4.2 × 2 ≈ 2.25)
-  const geo = new THREE.PlaneGeometry(2 * asp, 2);
-  const mk = z => { const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({transparent:true, depthWrite:false})); m.position.z = z; scene.add(m); return m };
-  const a = mk(0), b = mk(0.001);
-
-  const fit = () => { const w = el.clientWidth || 300, h = el.clientHeight || 400; r.setSize(w, h, false); cam.aspect = w / h;
-    cam.zoom = Math.min(1, (w / h) / asp * 1.1); cam.updateProjectionMatrix() };
-  const ro = new ResizeObserver(fit); ro.observe(el); fit();
-
-  let ang = 0, target = 0, seg = -1, drag = null, idle = 0, raf = 0;
-  const clamp = v => Math.max(lo, Math.min(hi, v));
-  function show(v){
-    let i = 0; while (i < degs.length - 2 && v > degs[i + 1]) i++;
-    const t = (v - degs[i]) / (degs[i + 1] - degs[i] || 1);
-    if (i !== seg){ seg = i; a.material.map = tex[i]; b.material.map = tex[i + 1]; a.material.needsUpdate = b.material.needsUpdate = true }
-    b.material.opacity = Math.min(1, Math.max(0, t));
-    const tilt = THREE.MathUtils.degToRad((t - 0.5) * 10); // 사진 사이에서 판을 살짝 돌려 입체감만 더해요
-    a.rotation.y = b.rotation.y = tilt;
+// A turn is a real video timeline. Reference stills are manual only.
+export function mount(modal, refs, saved, motionOK, generate, persist){
+  const $=s=>modal.querySelector(s);
+  const stage=$('.spin-stage'), video=$('video'), still=$('.spin-stage img'), play=$('.spin-play');
+  const strip=$('.spin-strip'), controls=$('.spin-controls'), angle=$('output'), range=$('[type=range]');
+  const input=$('[type=file]'), speed=$('select'), msg=$('.hint'), film=$('[data-film]');
+  const del=$('[data-delete]'), create=$('[data-generate]');
+  let url='', rec=null, drag=null, frame=0, busy=false;
+  const length=()=>rec.end-rec.start;
+  const wrap=x=>(x%1+1)%1;
+  const update=()=>{
+    if(!rec || video.hidden) return;
+    const deg=Math.min(359,Math.max(0,Math.round((video.currentTime-rec.start)*360/length())));
+    range.value=deg;
+    angle.textContent=deg+'°';
+    range.setAttribute('aria-valuetext',deg+'도');
+  };
+  function tick(){
+    if(video.paused || video.hidden) return;
+    if(!video.loop && video.currentTime>=rec.end) video.currentTime=rec.start;
+    update(); frame=requestAnimationFrame(tick);
   }
-  const down = e => { drag = {x:e.clientX, t:target}; idle = 0; r.domElement.setPointerCapture?.(e.pointerId) };
-  const move = e => { if (!drag) return; target = clamp(drag.t - (e.clientX - drag.x) * 0.45) };
-  const up = () => { drag = null };
-  r.domElement.addEventListener('pointerdown', down);
-  r.domElement.addEventListener('pointermove', move);
-  r.domElement.addEventListener('pointerup', up);
-  r.domElement.addEventListener('pointercancel', up);
-
-  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let dir = 1;
-  const loop = () => {
-    raf = requestAnimationFrame(loop);
-    if (!drag && !still && ++idle > 120){ target = clamp(target + dir * 0.6); if (target >= hi || target <= lo) dir = -dir } // 2초 쉬면 천천히 좌우로
-    ang += (target - ang) * 0.15;
-    show(ang); onAngle?.(Math.round(ang));
-    r.render(scene, cam);
+  function sync(){
+    cancelAnimationFrame(frame);
+    play.textContent=video.paused?'▶':'Ⅱ';
+    play.setAttribute('aria-label',video.paused?'자동 회전':'일시정지');
+    if(!video.paused) tick();
+  }
+  function start(){
+    if(video.currentTime>=rec.end || video.currentTime<rec.start) video.currentTime=rec.start;
+    video.play().catch(()=>{if(modal.isConnected && !video.hidden) msg.textContent='재생 버튼을 눌러 주세요.'});
+  }
+  function seek(deg){
+    if(!rec || video.hidden) return;
+    video.pause();
+    video.currentTime=rec.start+length()*wrap(deg/360);
+    update();
+  }
+  function configure(){
+    video.loop=rec.start===0 && rec.end===video.duration;
+    video.playbackRate=length()/Number(speed.value);
+    $('.spin-times').textContent=rec.start.toFixed(2)+' – '+rec.end.toFixed(2)+'초';
+    msg.textContent=rec.ai ? (speed.value==='8'?'AI 생성 · 30fps · 각도는 시간 기준 추정':'AI 생성 · 느린 재생 시 30fps 미만') : '영상 속도에 따라 실제 각도와 다를 수 있어요.';
+  }
+  function mode(active){
+    if(!active) video.pause();
+    stage.classList.toggle('is-film',active);
+    video.hidden=controls.hidden=play.hidden=!active;
+    still.hidden=active;strip.hidden=active || refs.length===1;
+    film.hidden=active || !rec;del.hidden=!rec;
+    create.hidden=!generate || !!rec;
+    if(active){configure();update();if(motionOK()) start()}
+  }
+  function photo(i){
+    mode(false);
+    still.src=refs[i].url;still.alt=angle.textContent=refs[i].name;
+    [...strip.children].forEach((b,k)=>b.setAttribute('aria-pressed',String(i===k)));
+    if(rec) msg.textContent='';
+  }
+  function release(){
+    cancelAnimationFrame(frame); video.pause();video.removeAttribute('src');video.load();
+    if(url) URL.revokeObjectURL(url);
+    url='';rec=null;
+  }
+  async function attach(record,saveNew){
+    const test=document.createElement('video'), tmp=URL.createObjectURL(record.blob);
+    try {
+      await new Promise((resolve,reject)=>{
+        test.onloadedmetadata=resolve;test.onerror=()=>reject(Error('재생 가능한 MP4 또는 WebM 파일을 선택해 주세요.'));
+        test.preload='metadata';test.src=tmp;
+      });
+      if(!modal.isConnected) return;
+      const d=test.duration;
+      if(!Number.isFinite(d) || d<1 || d>120) throw Error('1~120초 길이의 영상만 사용할 수 있어요.');
+      record.start??=0; record.end??=d;
+      if(saveNew && !await persist(record)) return;
+      if(!modal.isConnected) return;
+      release();url=tmp;rec=record;speed.value=String(rec.seconds||9);
+      video.muted=true;video.src=url;
+    } finally {
+      test.removeAttribute('src');test.load();
+      if(tmp!==url) URL.revokeObjectURL(tmp);
+    }
+  }
+  video.onloadedmetadata=()=>{if(rec){video.currentTime=rec.start;mode(true)}};
+  video.onplay=video.onpause=sync;
+  video.onseeked=update;
+  video.onended=()=>{if(!video.hidden && rec) start()};
+  video.onerror=()=>{if(rec){photo(0);msg.textContent='영상을 재생할 수 없어요. 파일을 교체해 주세요.'}};
+  play.onclick=()=>video.paused?start():video.pause();
+  film.onclick=()=>mode(true);
+  $('[data-preview]').onclick=()=>photo(0);
+  [...strip.children].forEach((b,i)=>b.onclick=()=>photo(i));
+  $('[data-front]').onclick=()=>seek(0);
+  range.oninput=()=>seek(+range.value);
+  speed.onchange=()=>{rec.seconds=+speed.value;configure();persist(rec)};
+  function trim(a,b){
+    if(b-a<1 || b-a>120){msg.textContent='한 바퀴 구간을 1초 이상 지정해 주세요.';return}
+    rec.start=a;rec.end=b;configure();seek(0);persist(rec);
+  }
+  $('[data-start]').onclick=()=>trim(video.currentTime,rec.end);
+  $('[data-end]').onclick=()=>trim(rec.start,video.currentTime);
+  $('[data-reset]').onclick=()=>trim(0,video.duration);
+  modal.onkeydown=e=>{
+    if(video.hidden || e.target.matches('input,select')) return;
+    if(['ArrowLeft','ArrowRight','Home'].includes(e.key)){
+      e.preventDefault();seek(e.key==='Home'?0:+range.value+(e.key==='ArrowLeft'?-5:5));
+    }
   };
-  loop();
-  return {
-    set(v){ target = clamp(+v); idle = 0 },
-    dispose(){ cancelAnimationFrame(raf); ro.disconnect(); r.dispose(); geo.dispose(); tex.forEach(t => t.dispose()); a.material.dispose(); b.material.dispose(); r.domElement.remove() },
+  stage.onpointerdown=e=>{
+    if(video.hidden || e.target===play || e.button!==0 || !e.isPrimary) return;
+    video.pause();stage.setPointerCapture(e.pointerId);
+    drag={id:e.pointerId,x:e.clientX,deg:+range.value};
   };
+  stage.onpointermove=e=>{if(drag?.id===e.pointerId) seek(drag.deg+360*(drag.x-e.clientX)/stage.clientWidth)};
+  stage.onlostpointercapture=()=>drag=null;
+  async function task(fn){
+    if(busy) return;
+    busy=create.disabled=input.disabled=del.disabled=true;
+    try{await fn()}catch(e){msg.textContent=e.message}
+    finally{busy=create.disabled=input.disabled=del.disabled=false}
+  }
+  create.onclick=()=>task(async()=>{
+    const old=msg.textContent;
+    msg.textContent='AI 회전 생성 중 · 탭을 유지해 주세요.';
+    const blob=await generate();
+    if(!blob){msg.textContent=old;return}
+    if(modal.isConnected) await attach({blob,ai:true,seconds:8},false);
+  });
+  del.onclick=()=>task(async()=>{
+    if(await persist(null)){release();photo(0);msg.textContent=''}
+  });
+  input.onchange=()=>{
+    const file=input.files[0];input.value='';
+    if(file) task(()=>attach({blob:file},true));
+  };
+  photo(0);
+  if(saved) task(()=>attach(saved instanceof Blob?{blob:saved}:saved,false));
+  return ()=>{video.onended=null;release()};
 }
