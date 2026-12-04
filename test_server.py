@@ -212,16 +212,8 @@ def test():
     s, r = ask('/api/tryon', {**shoe, 'garment': {**shoe['garment'], 'more': ['nope', 5]}})
     body = lf['calls'].pop()[1]
     assert s == 200 and len(body['data'][0]) == 2 and 'other angles' not in body['data'][1]
-    # 360° 돌려보기: 정해진 각도만, 동의해야 보내고, 한 번에 한 각도만 보내요
-    os.environ['ANGLES_BASE'] = f'http://127.0.0.1:{HF}'
-    turn = {'image': pic, 'deg': 45, 'consent': True, 'size': {'w': 512, 'h': 768}}
-    for bad in ({**turn, 'deg': 30}, {**turn, 'deg': '45'}, {**turn, 'deg': True}, {**turn, 'consent': False}, {**turn, 'image': 'file:///x'}):
-        assert ask('/api/angles', bad)[0] == 400 and not lf['calls'], bad
-    assert ask('/api/angles', turn, Host='evil.test')[0] == 403 and not lf['calls']
-    s, r = ask('/api/angles', turn)
-    path, body, tok = lf['calls'].pop()
-    assert s == 200 and r['image'].startswith('data:image/webp;base64,') and path == '/gradio_api/call/infer_and_show_video_button'
-    assert body['data'][1] == 45 and body['data'][8] == 4 and body['data'][9:11] == [1248, 832] and 'path' in body['data'][0]
+    for path in ('/api/angles','/api/spin-video'):
+        assert ask(path, {'image':pic,'consent':True})[0] == 410 and not lf['calls']
     with urllib.request.urlopen(f'http://127.0.0.1:{APP}/turntable.js', timeout=10) as r:
         assert r.status == 200 and b'mount' in r.read()
     lf['event'] = 'error'

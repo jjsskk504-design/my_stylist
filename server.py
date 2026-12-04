@@ -248,16 +248,13 @@ class Handler(SimpleHTTPRequestHandler):
         self.do_GET()
 
     def do_POST(self):
-        if self.path == '/api/spin-video':
-            import spin_video
-            return spin_video.handle(self)
+        if self.path in ('/api/angles','/api/spin-video'):
+            return self.send_json(410, {'error':'외부 회전 생성은 꺼져 있어요. 새로고침해 주세요.'})
         if self.path == '/api/codex-fit':
             import codex_fit
             return codex_fit.handle(self, MAX_BODY)
         if self.path == '/api/shop/analyze':
             return self.shop_post()
-        if self.path == '/api/angles':
-            return self.angles_post()
         cfg = config()
         if self.path != '/api/tryon' and not (self.path == '/api/avatar' and cfg['provider'] == 'wearfits'):
             return self.send_error(404)

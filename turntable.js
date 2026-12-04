@@ -1,10 +1,16 @@
 // A turn is a real video timeline. Reference stills are manual only.
-export function mount(modal, refs, saved, motionOK, generate, persist){
+export function mount(modal, refs, saved, motionOK, persist){
   const $=s=>modal.querySelector(s);
   const stage=$('.spin-stage'), video=$('video'), still=$('.spin-stage img'), play=$('.spin-play');
   const strip=$('.spin-strip'), controls=$('.spin-controls'), angle=$('output'), range=$('[type=range]');
   const input=$('[type=file]'), speed=$('select'), msg=$('.hint'), film=$('[data-film]');
-  const del=$('[data-delete]'), create=$('[data-generate]');
+  const del=$('[data-delete]');
+  let position=0;
+  for(const ref of refs){
+    const btn=document.createElement('button'), img=new Image();
+    img.src=ref.url;img.alt='';img.draggable=false;btn.setAttribute('aria-label',ref.name);
+    btn.append(img);strip.append(btn);
+  }
   let url='', rec=null, drag=null, frame=0, busy=false;
   const length=()=>rec.end-rec.start;
   const wrap=x=>(x%1+1)%1;
@@ -48,11 +54,11 @@ export function mount(modal, refs, saved, motionOK, generate, persist){
     video.hidden=controls.hidden=play.hidden=!active;
     still.hidden=active;strip.hidden=active || refs.length===1;
     film.hidden=active || !rec;del.hidden=!rec;
-    create.hidden=!generate || !!rec;
+
     if(active){configure();update();if(motionOK()) start()}
   }
   function photo(i){
-    mode(false);
+    position=i; mode(false);
     still.src=refs[i].url;still.alt=angle.textContent=refs[i].name;
     [...strip.children].forEach((b,k)=>b.setAttribute('aria-pressed',String(i===k)));
     if(rec) msg.textContent='';
@@ -102,31 +108,31 @@ export function mount(modal, refs, saved, motionOK, generate, persist){
   $('[data-end]').onclick=()=>trim(rec.start,video.currentTime);
   $('[data-reset]').onclick=()=>trim(0,video.duration);
   modal.onkeydown=e=>{
+    if(video.hidden && refs.length>1 && ["ArrowLeft","ArrowRight","Home"].includes(e.key)){e.preventDefault();return photo(e.key==="Home"?0:(position+refs.length+(e.key==="ArrowLeft"?-1:1))%refs.length)}
     if(video.hidden || e.target.matches('input,select')) return;
     if(['ArrowLeft','ArrowRight','Home'].includes(e.key)){
       e.preventDefault();seek(e.key==='Home'?0:+range.value+(e.key==='ArrowLeft'?-5:5));
     }
   };
   stage.onpointerdown=e=>{
-    if(video.hidden || e.target===play || e.button!==0 || !e.isPrimary) return;
+    if((video.hidden && refs.length<2) || e.target===play || e.button!==0 || !e.isPrimary) return;
     video.pause();stage.setPointerCapture(e.pointerId);
-    drag={id:e.pointerId,x:e.clientX,deg:+range.value};
+    drag={pos:position,id:e.pointerId,x:e.clientX,deg:+range.value};
   };
-  stage.onpointermove=e=>{if(drag?.id===e.pointerId) seek(drag.deg+360*(drag.x-e.clientX)/stage.clientWidth)};
+  stage.onpointermove=e=>{
+    if(drag?.id!==e.pointerId) return;
+    const dx=(drag.x-e.clientX)/stage.clientWidth;
+    if(!video.hidden) return seek(drag.deg+360*dx);
+    const i=(drag.pos+Math.round(dx*refs.length)%refs.length+refs.length)%refs.length;
+    if(i!==position) photo(i);
+  };
   stage.onlostpointercapture=()=>drag=null;
   async function task(fn){
     if(busy) return;
-    busy=create.disabled=input.disabled=del.disabled=true;
+    busy=input.disabled=del.disabled=true;
     try{await fn()}catch(e){msg.textContent=e.message}
-    finally{busy=create.disabled=input.disabled=del.disabled=false}
+    finally{busy=input.disabled=del.disabled=false}
   }
-  create.onclick=()=>task(async()=>{
-    const old=msg.textContent;
-    msg.textContent='AI 회전 생성 중 · 탭을 유지해 주세요.';
-    const blob=await generate();
-    if(!blob){msg.textContent=old;return}
-    if(modal.isConnected) await attach({blob,ai:true,seconds:8},false);
-  });
   del.onclick=()=>task(async()=>{
     if(await persist(null)){release();photo(0);msg.textContent=''}
   });
