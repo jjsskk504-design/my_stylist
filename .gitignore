@@ -19,3 +19,5 @@ tryon.env.*
 *.pem
 *.key
 /tmp*/
+
+/model_views/

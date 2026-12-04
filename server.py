@@ -238,7 +238,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(200, config())
         if path == '/api/shop/config':
             return self.send_json(200, shop_search.config()) if self.local() else self.send_json(403, {'error': '허용되지 않는 주소예요'})
-        # 키 파일·서버 코드·백업은 내보내지 않아요: index.html·shop.js·3D 합성(three_fit.js, Three.js)과 상품 이미지만
+        if re.fullmatch(r'/model_views/[0-4]\.jpg', path) and self.local():
+            return super().do_GET()
         if path in ('/', '/index.html', '/shop.js', '/three_fit.js', '/turntable.js', '/vendor/three.module.min.js') or SRC_OK.match(path.lstrip('/')):
             return super().do_GET()
         self.send_error(404)
