@@ -238,6 +238,9 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(200, config())
         if path == '/api/shop/config':
             return self.send_json(200, shop_search.config()) if self.local() else self.send_json(403, {'error': '허용되지 않는 주소예요'})
+        if path in ('/fit_guard.js','/vendor/pose/vision_bundle.mjs','/vendor/pose/lite.task',
+                    '/vendor/pose/wasm/vision_wasm_internal.js','/vendor/pose/wasm/vision_wasm_internal.wasm') and self.local():
+            return super().do_GET()
         if re.fullmatch(r'/model_views/[0-4]\.jpg', path) and self.local():
             return super().do_GET()
         if path in ('/', '/index.html', '/shop.js', '/three_fit.js', '/turntable.js', '/vendor/three.module.min.js') or SRC_OK.match(path.lstrip('/')):
@@ -250,6 +253,22 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         if self.path in ('/api/angles','/api/spin-video'):
             return self.send_json(410, {'error':'외부 회전 생성은 꺼져 있어요. 새로고침해 주세요.'})
+        if self.path == '/api/stylist':
+            if not self.local() or self.headers.get('X-Stylist')!='1' or self.headers.get_content_type()!='application/json' or self.headers.get('Origin') != 'http://'+self.headers.get('Host',''):
+                return self.send_json(403, {'error':'로컬 앱에서 요청해 주세요.'})
+            try:
+                import stylist_ai
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<=512000:
+                    raise ValueError('요청 크기를 확인해 주세요.')
+                payload=json.loads(self.rfile.read(size))
+                if not isinstance(payload,dict):
+                    raise ValueError('요청 형식을 확인해 주세요.')
+                return self.send_json(200,stylist_ai.suggest(payload))
+            except (LookupError,ValueError) as e:
+                return self.send_json(400,{'error':str(e)[:160]})
+            except Exception:
+                return self.send_json(502,{'error':'Gemini 연결을 확인해 주세요. google-genai 설치, 모델 설정 및 사용량을 확인해 주세요.'})
         if self.path == '/api/codex-fit':
             import codex_fit
             return codex_fit.handle(self, MAX_BODY)
