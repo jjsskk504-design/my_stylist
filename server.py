@@ -467,6 +467,7 @@ def tlog(*parts):
 
 
 if __name__ == '__main__':
+    sys.stdout.reconfigure(errors='replace')  # 한국어 Windows(cp949) 출력에 없는 글자(—)로 서버가 시작하자마자 꺼지지 않게
     load_env()
     c = config()
     print(f"MY STYLIST → http://127.0.0.1:{PORT}  (AI 피팅: {'사용 가능 · ' + c['provider'] + ' · ' + c['model'] if c['ready'] else '미설정 — tryon.env에 ' + ', '.join(c['missing']) + ' 필요'})")
