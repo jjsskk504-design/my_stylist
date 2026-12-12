@@ -12,6 +12,14 @@ VIFIT은 가진 옷을 옷장에 등록하면 오늘 날씨에 맞는 코디를 
 | 코디 플래너 | 한 주 날씨를 보고 요일별 코디 계획 |
 | 나의 룩북 | 마음에 든 코디 저장 |
 
+### 화면
+
+| 홈 | 내 옷장 |
+|---|---|
+| ![홈 화면](docs/screens/home.png) | ![내 옷장 화면](docs/screens/closet.png) |
+| **AI 가상 피팅** | **코디 플래너** |
+| ![AI 가상 피팅 화면](docs/screens/fitting.png) | ![코디 플래너 화면](docs/screens/planner.png) |
+
 ---
 
 ## 왜 노트북에서 서버를 켜야 하나요?
@@ -109,6 +117,7 @@ three_fit.js      3D 미리보기 (Three.js)
 vendor/           MediaPipe, Three.js 라이브러리
 mens_wardrobe/    샘플 옷 사진
 START.bat         서버 켜고 브라우저 열기
+docs/screens/     README 화면 캡처
 ```
 
 ## 기술 스택
